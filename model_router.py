@@ -411,6 +411,26 @@ def get_ranked_fallback_chain(selected_model_key: str, intent: str) -> List[str]
     return chain
 
 
+def extract_text_from_content(content: Any) -> str:
+    """Extracts plain text from a string or a list of multimodal content blocks."""
+    if not content:
+        return ""
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        parts = []
+        for item in content:
+            if isinstance(item, dict):
+                if item.get("type") == "text" or "text" in item:
+                    text = item.get("text")
+                    if isinstance(text, str) and text:
+                        parts.append(text)
+            elif isinstance(item, str) and item:
+                parts.append(item)
+        return "".join(parts)
+    return str(content)
+
+
 def sanitize_message_alternation(system_prompt: str, messages: List[Any]) -> List[Any]:
     """
     Ensures message turns strictly alternate between User and Assistant,
@@ -418,19 +438,19 @@ def sanitize_message_alternation(system_prompt: str, messages: List[Any]) -> Lis
     """
     sanitized = []
     for m in messages:
-        c = str(getattr(m, "content", "") or "").strip()
+        c = extract_text_from_content(getattr(m, "content", "")).strip()
         if not c:
             continue
         if not sanitized:
             if isinstance(m, AIMessage):
                 continue
-            sanitized.append(m)
+            sanitized.append(type(m)(content=c))
         else:
             last = sanitized[-1]
             if type(last) is type(m):
-                sanitized[-1] = type(last)(content=str(last.content) + "\n\n" + c)
+                sanitized[-1] = type(last)(content=extract_text_from_content(last.content) + "\n\n" + c)
             else:
-                sanitized.append(m)
+                sanitized.append(type(m)(content=c))
     return [SystemMessage(content=system_prompt)] + sanitized
 
 
@@ -474,10 +494,10 @@ def execute_single_provider_stream(
         )
 
         for chunk in llm.stream(full_messages):
-            content = getattr(chunk, "content", "")
+            content = extract_text_from_content(getattr(chunk, "content", ""))
             if content:
-                token_count += len(str(content).split())
-                sanitized_token = guardrails_engine.process_output_token(str(content))
+                token_count += len(content.split())
+                sanitized_token = guardrails_engine.process_output_token(content)
                 yield {
                     "token": sanitized_token
                 }
@@ -538,10 +558,10 @@ def execute_single_provider_stream(
 
                 llm = ChatOpenAI(**kwargs)
                 for chunk in llm.stream(full_messages):
-                    content = getattr(chunk, "content", "")
+                    content = extract_text_from_content(getattr(chunk, "content", ""))
                     if content:
-                        token_count += len(str(content).split())
-                        sanitized_token = guardrails_engine.process_output_token(str(content))
+                        token_count += len(content.split())
+                        sanitized_token = guardrails_engine.process_output_token(content)
                         yield {
                             "token": sanitized_token
                         }
@@ -568,7 +588,7 @@ def execute_single_provider_stream(
                     role = "system"
                 elif isinstance(m, AIMessage):
                     role = "assistant"
-                formatted_msgs.append({"role": role, "content": str(m.content)})
+                formatted_msgs.append({"role": role, "content": extract_text_from_content(m.content)})
 
             body = {
                 "model": model_id,
@@ -606,7 +626,7 @@ def execute_single_provider_stream(
                 role = "system"
             elif isinstance(msg, AIMessage):
                 role = "assistant"
-            formatted_messages.append({"role": role, "content": msg.content})
+            formatted_messages.append({"role": role, "content": extract_text_from_content(msg.content)})
 
         client = ollama.Client(host=ollama_base)
         res_stream = client.chat(model=model_id, messages=formatted_messages, stream=True)
